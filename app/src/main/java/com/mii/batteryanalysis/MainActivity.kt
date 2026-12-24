@@ -1,0 +1,623 @@
+package com.mii.batteryanalysis
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mii.batteryanalysis.engine.MiiCalculator
+import com.mii.batteryanalysis.model.BatteryProfile
+import com.mii.batteryanalysis.model.BatteryReading
+import com.mii.batteryanalysis.model.BatteryTest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private val NavyDark = Color(0xFF0B2545)
+private val NavyMid = Color(0xFF134074)
+private val GreenAccent = Color(0xFF2E9E5B)
+private val GreenSoft = Color(0xFFE6F6EC)
+private val BgLight = Color(0xFFF4F7FB)
+
+private enum class AppScreen {
+    HOME, NEW_TEST, RESULT, SAVED, ANALYSIS, SETTINGS
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = NavyMid,
+                    secondary = GreenAccent,
+                    background = BgLight,
+                    surface = Color.White
+                )
+            ) {
+                MiiBatteryApp()
+            }
+        }
+    }
+}
+
+@Composable
+fun MiiBatteryApp() {
+    var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var thermalCorrectionEnabled by remember { mutableStateOf(true) }
+
+    val profiles = remember {
+        mutableStateListOf(
+            BatteryProfile(name = "LiFePO4", bRef25C = 0.50),
+            BatteryProfile(name = "Li-ion", bRef25C = 0.35),
+            BatteryProfile(name = "Lead-Acid", bRef25C = 0.166)
+        )
+    }
+
+    val tests = remember {
+        mutableStateListOf(
+            BatteryTest(
+                testName = "اختبار رقم #001",
+                dateText = "2026/12/17 09:15 PM",
+                batteryNumber = "001",
+                batteryName = "خلية رئيسية",
+                batteryType = "LiFePO4",
+                stageNumber = 1,
+                capacityAh = 100.0
+            ),
+            BatteryTest(
+                testName = "اختبار رقم #002",
+                dateText = "2026/12/16 08:40 PM",
+                batteryNumber = "002",
+                batteryName = "حزمة اختبار",
+                batteryType = "Li-ion",
+                stageNumber = 1,
+                capacityAh = 50.0
+            )
+        )
+    }
+
+    var activeTestIndex by remember { mutableStateOf(0) }
+    var lastSavedReading by remember { mutableStateOf<BatteryReading?>(null) }
+    var lastCalcOutput by remember { mutableStateOf<MiiCalculator.CalculationOutput?>(null) }
+
+    val activeTest = tests.getOrNull(activeTestIndex) ?: tests.first()
+
+    when (currentScreen) {
+        AppScreen.HOME -> HomeScreen(
+            onNewTest = { currentScreen = AppScreen.NEW_TEST },
+            onSaved = { currentScreen = AppScreen.SAVED },
+            onAnalysis = { currentScreen = AppScreen.ANALYSIS },
+            onSettings = { currentScreen = AppScreen.SETTINGS }
+        )
+
+        AppScreen.NEW_TEST -> NewTestScreen(
+            profiles = profiles,
+            activeTest = activeTest,
+            thermalEnabled = thermalCorrectionEnabled,
+            onBack = { currentScreen = AppScreen.HOME },
+            onSavedResult = { reading, output, updatedCapacity ->
+                activeTest.readings.add(reading)
+                lastSavedReading = reading
+                lastCalcOutput = output
+                if (updatedCapacity > 0.0 && tests.indices.contains(activeTestIndex)) {
+                    tests[activeTestIndex] = activeTest.copy(capacityAh = updatedCapacity)
+                }
+                currentScreen = AppScreen.RESULT
+            }
+        )
+
+        AppScreen.RESULT -> ResultScreen(
+            reading = lastSavedReading,
+            output = lastCalcOutput,
+            onBack = { currentScreen = AppScreen.NEW_TEST },
+            onGoAnalysis = { currentScreen = AppScreen.ANALYSIS }
+        )
+
+        AppScreen.SAVED -> SavedTestsScreen(
+            tests = tests,
+            onBack = { currentScreen = AppScreen.HOME },
+            onOpenTest = { idx ->
+                activeTestIndex = idx
+                currentScreen = AppScreen.NEW_TEST
+            },
+            onCreateTest = {
+                val nextNum = (tests.size + 1).toString().padStart(3, '0')
+                val stamp = SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale.getDefault()).format(Date())
+                tests.add(
+                    0,
+                    BatteryTest(
+                        testName = "اختبار رقم #$nextNum",
+                        dateText = stamp,
+                        batteryNumber = nextNum,
+                        batteryName = "بطارية جديدة",
+                        batteryType = profiles.firstOrNull()?.name ?: "LiFePO4",
+                        stageNumber = 1,
+                        capacityAh = 100.0
+                    )
+                )
+                activeTestIndex = 0
+                currentScreen = AppScreen.NEW_TEST
+            }
+        )
+
+        AppScreen.ANALYSIS -> AnalysisScreen(
+            readings = tests.flatMap { it.readings },
+            onBack = { currentScreen = AppScreen.HOME }
+        )
+
+        AppScreen.SETTINGS -> SettingsScreen(
+            profiles = profiles,
+            thermalEnabled = thermalCorrectionEnabled,
+            onToggleThermal = { thermalCorrectionEnabled = it },
+            onBack = { currentScreen = AppScreen.HOME }
+        )
+    }
+}
+
+@Composable
+private fun TopBar(title: String, onBack: (() -> Unit)? = null, onHome: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Brush.horizontalGradient(listOf(NavyDark, NavyMid)))
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (onBack != null) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "رجوع", tint = Color.White)
+            }
+        }
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center
+        )
+        if (onHome != null) {
+            IconButton(onClick = onHome) {
+                Icon(Icons.Default.Home, contentDescription = "الرئيسية", tint = Color.White)
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    onNewTest: () -> Unit,
+    onSaved: () -> Unit,
+    onAnalysis: () -> Unit,
+    onSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(NavyDark, NavyMid, NavyDark)))
+            .padding(18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color.White),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.BatteryChargingFull,
+                contentDescription = "MII",
+                tint = GreenAccent,
+                modifier = Modifier.size(52.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("MII", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+        Text("BATTERY ANALYSIS", color = Color(0xFFB8D4F5), fontSize = 14.sp, letterSpacing = 2.sp)
+        Text("Rizq Yahya Fadl", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
+        Spacer(modifier = Modifier.height(24.dp))
+
+        val cards = listOf(
+            Triple("اختبار جديد", "إدخال قراءات البطارية", Icons.Default.AddCircle) to onNewTest,
+            Triple("الاختبارات المحفوظة", "عرض الاختبارات السابقة", Icons.Default.Folder) to onSaved,
+            Triple("تحليل النتائج", "الخطأ والتحسن والرسوم", Icons.Default.ShowChart) to onAnalysis,
+            Triple("الإعدادات", "أنواع البطاريات ومعامل B", Icons.Default.Settings) to onSettings
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            for (rowIndex in 0..1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    for (colIndex in 0..1) {
+                        val item = cards[rowIndex * 2 + colIndex]
+                        Card(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(130.dp)
+                                .clickable { item.second() },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(item.first.third, contentDescription = null, tint = NavyMid, modifier = Modifier.size(34.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(item.first.first, fontWeight = FontWeight.Bold, color = NavyDark, fontSize = 14.sp, textAlign = TextAlign.Center)
+                                Text(item.first.second, color = Color.Gray, fontSize = 11.sp, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewTestScreen(
+    profiles: List<BatteryProfile>,
+    activeTest: BatteryTest,
+    thermalEnabled: Boolean,
+    onBack: () -> Unit,
+    onSavedResult: (BatteryReading, MiiCalculator.CalculationOutput, Double) -> Unit
+) {
+    var selectedType by remember { mutableStateOf(activeTest.batteryType.ifBlank { "LiFePO4" }) }
+    var bInput by remember {
+        mutableStateOf(
+            (profiles.find { it.name == selectedType }?.bRef25C ?: 0.50).toString()
+        )
+    }
+    var capacityInput by remember { mutableStateOf(activeTest.capacityAh.toString()) }
+    var cRateInput by remember { mutableStateOf("1.0") }
+    var v0Input by remember { mutableStateOf("3.700") }
+    var r0Input by remember { mutableStateOf("0.016") }
+    var currentInput by remember { mutableStateOf("-20.0") }
+    var tempInput by remember { mutableStateOf("25.0") }
+    var vMeasInput by remember { mutableStateOf("3.217") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var previewOutput by remember { mutableStateOf<MiiCalculator.CalculationOutput?>(null) }
+
+    val capacityAh = capacityInput.toDoubleOrNull() ?: 0.0
+    val cRate = cRateInput.toDoubleOrNull() ?: 1.0
+    val iRef = MiiCalculator.calculateDefaultIRef(capacityAh, cRate)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgLight)
+            .verticalScroll(rememberScrollState())
+    ) {
+        TopBar(title = "اختبار جديد", onBack = onBack, onHome = onBack)
+
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionCard(title = "معلومات البطارية") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    profiles.forEach { profile ->
+                        FilterChip(
+                            selected = selectedType == profile.name,
+                            onClick = {
+                                selectedType = profile.name
+                                bInput = profile.bRef25C.toString()
+                            },
+                            label = { Text(profile.name) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = bInput,
+                    onValueChange = { bInput = it },
+                    label = { Text("معامل B عند 25°C") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = capacityInput,
+                        onValueChange = { capacityInput = it },
+                        label = { Text("السعة (Ah)") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = cRateInput,
+                        onValueChange = { cRateInput = it },
+                        label = { Text("معامل C") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
+                Text(
+                    text = "التيار المرجعي Iref المحسوب: ${String.format(Locale.US, "%.2f", iRef)} A",
+                    color = NavyMid,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+
+            SectionCard(title = "بيانات الاختبار") {
+                OutlinedTextField(value = v0Input, onValueChange = { v0Input = it }, label = { Text("الجهد الابتدائي V0 (V)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = r0Input, onValueChange = { r0Input = it }, label = { Text("المقاومة الابتدائية R0 (Ω)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = currentInput, onValueChange = { currentInput = it }, label = { Text("التيار I (A) — سالب للتفريغ") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = tempInput, onValueChange = { tempInput = it }, label = { Text("درجة الحرارة (°C)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = vMeasInput, onValueChange = { vMeasInput = it }, label = { Text("الجهد المقاس Vmeas (V)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+
+            Button(
+                onClick = {
+                    val v0 = v0Input.toDoubleOrNull() ?: 0.0
+                    val r0 = r0Input.toDoubleOrNull() ?: 0.0
+                    val i = currentInput.toDoubleOrNull() ?: 0.0
+                    val t = tempInput.toDoubleOrNull() ?: 25.0
+                    val b0 = bInput.toDoubleOrNull() ?: 0.50
+                    val vMeas = vMeasInput.toDoubleOrNull()
+                    val calc = MiiCalculator.calculate(v0, r0, i, iRef, b0, t, vMeas, thermalEnabled)
+                    if (calc.errorMessage != null) {
+                        errorMsg = calc.errorMessage
+                        previewOutput = null
+                    } else {
+                        errorMsg = null
+                        previewOutput = calc
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GreenAccent),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("حساب الجهد المتوقع", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+
+            if (errorMsg != null) {
+                Text(errorMsg!!, color = Color.Red, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            previewOutput?.let { out ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = GreenSoft),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("الجهد المتوقع Vpred", color = NavyDark, fontSize = 13.sp)
+                        Text(
+                            text = "${String.format(Locale.US, "%.3f", out.vPred)} V",
+                            color = GreenAccent,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        out.deltaV?.let { dv ->
+                            Text("فرق الجهد ΔV: ${String.format(Locale.US, "%.3f", dv)} V", color = NavyDark, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = {
+                            val v0 = v0Input.toDoubleOrNull() ?: 0.0
+                            val r0 = r0Input.toDoubleOrNull() ?: 0.0
+                            val i = currentInput.toDoubleOrNull() ?: 0.0
+                            val t = tempInput.toDoubleOrNull() ?: 25.0
+                            val b0 = bInput.toDoubleOrNull() ?: 0.50
+                            val vMeas = vMeasInput.toDoubleOrNull()
+                            val reading = BatteryReading(
+                                index = activeTest.readings.size + 1,
+                                v0 = v0,
+                                r0 = r0,
+                                current = i,
+                                capacityAh = capacityAh,
+                                iRef = iRef,
+                                bRef25C = b0,
+                                temperatureC = t,
+                                bAtTemp = out.bAtTemp,
+                                rEff = out.rEff,
+                                vPred = out.vPred,
+                                vMeas = vMeas,
+                                deltaV = out.deltaV,
+                                isSaved = true
+                            )
+                            onSavedResult(reading, out, capacityAh)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyMid)
+                    ) {
+                        Text("حفظ القراءة")
+                    }
+                    OutlinedButton(
+                        onClick = { previewOutput = null; errorMsg = null },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("إعادة")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultScreen(
+    reading: BatteryReading?,
+    output: MiiCalculator.CalculationOutput?,
+    onBack: () -> Unit,
+    onGoAnalysis: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
+        TopBar(title = "نتيجة الاختبار", onBack = onBack)
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Card(colors = CardDefaults.cardColors(containerColor = GreenSoft), modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = GreenAccent, modifier = Modifier.size(34.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text("تم الحفظ بنجاح", fontWeight = FontWeight.Bold, color = NavyDark)
+                        Text("في جدول الاختبارات", fontSize = 12.sp, color = Color.DarkGray)
+                    }
+                }
+            }
+
+            if (reading != null && output != null) {
+                SectionCard(title = "مقارنة الجهد") {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("الجهد المقاس", fontSize = 12.sp)
+                            Text("${reading.vMeas?.let { String.format(Locale.US, "%.3f V", it) } ?: "-"}", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = NavyDark)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("الجهد المتوقع", fontSize = 12.sp)
+                            Text(String.format(Locale.US, "%.3f V", reading.vPred), fontWeight = FontWeight.Bold, fontSize = 20.sp, color = NavyMid)
+                        }
+                    }
+                    Text(
+                        text = "فرق الجهد ΔV: ${reading.deltaV?.let { String.format(Locale.US, "%.3f V", it) } ?: "-"}",
+                        color = GreenAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                SectionCard(title = "معلومات سريعة") {
+                    Text("درجة الحرارة: ${reading.temperatureC} °C")
+                    Text("المقاومة الفعالة Reff: ${String.format(Locale.US, "%.4f", reading.rEff)} Ω")
+                    Text("التيار: ${reading.current} A  |  Iref: ${String.format(Locale.US, "%.2f", reading.iRef)} A")
+                }
+            }
+
+            Button(
+                onClick = onGoAnalysis,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NavyDark)
+            ) {
+                Text("عرض الرسوم البيانية والتحليل")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedTestsScreen(
+    tests: List<BatteryTest>,
+    onBack: () -> Unit,
+    onOpenTest: (Int) -> Unit,
+    onCreateTest: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
+        TopBar(title = "الاختبارات المحفوظة", onBack = onBack)
+        Button(
+            onClick = onCreateTest,
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = GreenAccent)
+        ) {
+            Text("+ إضافة اختبار جديد")
+        }
+        LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(tests.size) { index ->
+                val test = tests[index]
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { onOpenTest(index) },
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.BatteryStd, contentDescription = null, tint = NavyMid, modifier = Modifier.size(34.dp))
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(test.testName, fontWeight = FontWeight.Bold, color = NavyDark)
+                            Text("${test.dateText} • ${test.batteryType} • ${test.capacityAh.roundToInt()} Ah", fontSize = 12.sp, color = Color.Gray)
+                            Text("عدد القراءات: ${test.readings.size}", fontSize = 12.sp, color = GreenAccent)
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnalysisScreen(readings: List<BatteryReading>, onBack: () -> Unit) {
+    val metrics = MiiCalculator.computeMetrics(readings)
+    Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
+        TopBar(title = "تحليل النتائج", onBack = onBack)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionCard(title = "مؤشرات الخطأ (عدد القراءات: ${metrics?.count ?: 0})") {
+                if (metrics == null) {
+                    Text("لا توجد قراءات محفوظة بعد لإظهار المقاييس.", color = Color.Gray)
+                } else {
+                    Text("MAE: ${String.format(Locale.US, "%.4f V", metrics.mae)}")
+                    Text("RMSE: ${String.format(Locale.US, "%.4f V", metrics.rmse)}")
+                    Text("أكبر خطأ: ${String.format(Locale.US, "%.4f V", metrics.maxError)}")
+                    Text("أصغر خطأ: ${String.format(Locale.US, "%.4f V", metrics.minError)}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    profiles: List<BatteryProfile>,
+    thermalEnabled: Boolean,
+    onToggleThermal: (Boolean) -> Unit,
+    onBack: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
+        TopBar(title = "الإعدادات", onBack = onBack)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SectionCard(title = "إدارة أنواع البطاريات") {
+                profiles.forEach { p ->
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(p.name, fontWeight = FontWeight.Bold, color = NavyDark)
+                        Text("B = ${p.bRef25C} عند 25°C", color = NavyMid)
+                    }
+                }
+            }
+            SectionCard(title = "خيارات عامة") {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تفعيل التصحيح الحراري", fontWeight = FontWeight.Bold)
+                        Text("طاقة التنشيط Ea = 227000 J/mol", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    Switch(checked = thermalEnabled, onCheckedChange = onToggleThermal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, color = NavyMid, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            content()
+        }
+    }
+}
