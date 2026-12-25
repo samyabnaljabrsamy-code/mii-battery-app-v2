@@ -57,9 +57,10 @@ object MiiCalculator {
     }
 
     /**
-     * الحساب الكامل لنموذج MII:
-     * Reff = R0 * exp( + B(T) * (I / Iref) )
-     * Vpred = V0 + I * Reff
+     * الحساب الكامل لنموذج MII مع التعامل التلقائي مع الإشارة:
+     * - تيار سالب (currentI < 0): تفريغ -> Vpred = V0 - |I| * Reff
+     * - تيار موجب (currentI > 0): شحن   -> Vpred = V0 + |I| * Reff
+     * - صفر: Vpred = V0
      */
     fun calculate(
         v0: Double,
@@ -103,9 +104,21 @@ object MiiCalculator {
         }
 
         val bAtTemp = calculateBAtTemperature(b0, temperatureC, enableThermalCorrection)
-        val ratioExponent = (bAtTemp * (currentI / iRef)).coerceIn(-50.0, 50.0)
-        val rEff = r0 * exp(ratioExponent)
-        val vPred = v0 + (currentI * rEff)
+        val absI = abs(currentI)
+        val u = (bAtTemp * (absI / iRef)).coerceIn(0.0, 50.0)
+
+        val dampingFactor = if (u < 1e-6) {
+            1.0 - (u / 2.0)
+        } else {
+            (1.0 - exp(-u)) / u
+        }
+
+        val rEff = r0 * dampingFactor
+        val vPred = when {
+            currentI < 0.0 -> v0 - (absI * rEff) // تفريغ تلقائي
+            currentI > 0.0 -> v0 + (absI * rEff) // شحن
+            else -> v0
+        }
 
         val deltaV = vMeas?.let { abs(it - vPred) }
         val deltaVPercent = if (deltaV != null && abs(vPred) > 1e-9) {
