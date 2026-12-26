@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -164,6 +163,7 @@ fun MiiBatteryApp() {
 
         AppScreen.ANALYSIS -> AnalysisScreen(
             readings = tests.flatMap { it.readings },
+            activeTest = activeTest,
             onBack = { currentScreen = AppScreen.HOME }
         )
 
@@ -562,10 +562,43 @@ private fun SavedTestsScreen(
 }
 
 @Composable
-private fun AnalysisScreen(readings: List<BatteryReading>, onBack: () -> Unit) {
+private fun AnalysisScreen(
+    readings: List<BatteryReading>,
+    activeTest: BatteryTest,
+    onBack: () -> Unit
+) {
     val metrics = MiiCalculator.computeMetrics(readings)
-    Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
-        TopBar(title = "تحليل النتائج", onBack = onBack)
+
+    val chartPoints = remember(readings) {
+        readings.mapNotNull { r ->
+            val vMeas = r.vMeas ?: return@mapNotNull null
+            BatteryReadingPoint(
+                currentA = r.current,
+                measuredVoltageV = vMeas,
+                predictedVoltageV = r.vPred,
+                ohmVoltageV = r.v0 + r.current * r.r0,
+                tdOhmVoltageV = r.v0 + r.current * r.rEff
+            )
+        }
+    }
+
+    val latestReading = readings.lastOrNull()
+    val chartSummary = remember(latestReading, activeTest) {
+        MiiChartSummary(
+            v0ReferenceV = latestReading?.v0 ?: 3.7,
+            r0Ohm = latestReading?.r0 ?: 0.016,
+            iRefA = latestReading?.iRef ?: activeTest.capacityAh.takeIf { it > 0.0 } ?: 50.0,
+            betaT = latestReading?.bAtTemp ?: 0.35
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgLight)
+            .verticalScroll(rememberScrollState())
+    ) {
+        TopBar(title = "تحليل النتائج", onBack = onBack, onHome = onBack)
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SectionCard(title = "مؤشرات الخطأ (عدد القراءات: ${metrics?.count ?: 0})") {
                 if (metrics == null) {
@@ -577,6 +610,12 @@ private fun AnalysisScreen(readings: List<BatteryReading>, onBack: () -> Unit) {
                     Text("أصغر خطأ: ${String.format(Locale.US, "%.4f V", metrics.minError)}")
                 }
             }
+
+            MiiChartsSection(
+                readings = chartPoints,
+                summary = chartSummary,
+                minReadingsToPlot = 10
+            )
         }
     }
 }
