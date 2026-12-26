@@ -529,6 +529,8 @@ private fun SavedTestsScreen(
     onOpenTest: (Int) -> Unit,
     onCreateTest: () -> Unit
 ) {
+    var selectedTestIndex by remember { mutableStateOf<Int?>(null) }
+
     Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
         TopBar(title = "الاختبارات المحفوظة", onBack = onBack)
         Button(
@@ -538,11 +540,16 @@ private fun SavedTestsScreen(
         ) {
             Text("+ إضافة اختبار جديد")
         }
-        LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             items(tests.size) { index ->
                 val test = tests[index]
                 Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenTest(index) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedTestIndex = index },
                     colors = CardDefaults.cardColors(containerColor = Color.White)
                 ) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -557,6 +564,20 @@ private fun SavedTestsScreen(
                     }
                 }
             }
+        }
+    }
+
+    selectedTestIndex?.let { idx ->
+        val test = tests.getOrNull(idx)
+        if (test != null) {
+            TestReadingsTableDialog(
+                test = test,
+                onDismiss = { selectedTestIndex = null },
+                onContinueTesting = {
+                    selectedTestIndex = null
+                    onOpenTest(idx)
+                }
+            )
         }
     }
 }
