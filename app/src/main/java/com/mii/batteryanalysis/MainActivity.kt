@@ -311,6 +311,10 @@ private fun NewTestScreen(
     val cRate = cRateInput.toDoubleOrNull() ?: 1.0
     val iRef = MiiCalculator.calculateDefaultIRef(capacityAh, cRate)
 
+    val currentTempC = tempInput.toDoubleOrNull() ?: 25.0
+    val baseB25 = bInput.toDoubleOrNull() ?: 0.50
+    val liveBetaAtTemp = MiiCalculator.computeBetaAtTemp(baseB25, currentTempC, thermalEnabled)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -367,8 +371,14 @@ private fun NewTestScreen(
             SectionCard(title = "بيانات الاختبار") {
                 OutlinedTextField(value = v0Input, onValueChange = { v0Input = it }, label = { Text("الجهد الابتدائي V0 (V)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = r0Input, onValueChange = { r0Input = it }, label = { Text("المقاومة الابتدائية R0 (Ω)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(value = currentInput, onValueChange = { currentInput = it }, label = { Text("التيار I (A) — سالب للتفريغ") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = currentInput, onValueChange = { currentInput = it }, label = { Text("التيار I (A) — سالب للتفريغ وموجب للشحن") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(value = tempInput, onValueChange = { tempInput = it }, label = { Text("درجة الحرارة (°C)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Text(
+                    text = "معامل β(T) المحسوب تلقائياً عند ${currentTempC}°C: ${String.format(Locale.US, "%.4f", liveBetaAtTemp)}",
+                    color = GreenAccent,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
                 OutlinedTextField(value = vMeasInput, onValueChange = { vMeasInput = it }, label = { Text("الجهد المقاس Vmeas (V)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
 
@@ -663,7 +673,7 @@ private fun SettingsScreen(
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("تفعيل التصحيح الحراري", fontWeight = FontWeight.Bold)
-                        Text("طاقة التنشيط Ea = 227000 J/mol", fontSize = 12.sp, color = Color.Gray)
+                        Text("طاقة التنشيط Ea = 22700 J/mol", fontSize = 12.sp, color = Color.Gray)
                     }
                     Switch(checked = thermalEnabled, onCheckedChange = onToggleThermal)
                 }
