@@ -37,7 +37,14 @@ data class BatteryReadingPoint(
     val measuredVoltageV: Double,  // الجهد المقاس V_meas
     val predictedVoltageV: Double, // الجهد المتوقع V_pred من نموذج MII
     val ohmVoltageV: Double? = null,
-    val tdOhmVoltageV: Double? = null
+    val tdOhmVoltageV: Double? = null,
+    val readingIndex: Int = 0,
+    val temperatureC: Double? = null,
+    val effectiveResistanceOhm: Double? = null,
+    val bAtTemp: Double? = null,
+    val v0V: Double? = null,
+    val r0Ohm: Double? = null,
+    val iRefA: Double? = null
 )
 
 data class MiiChartSummary(
@@ -69,76 +76,99 @@ fun MiiChartsSection(
             border = BorderStroke(1.dp, GridGray)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "الرسوم البيانية التحليلية",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = NavyPrimary
-                )
+                Text("الرسوم البيانية التحليلية", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, color = NavyPrimary)
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "يلزم حفظ ${minReadingsToPlot} قراءات على الأقل لبدء الرسم التلقائي (الحالي: ${readings.size}).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.DarkGray
-                )
+                Text("يلزم حفظ ${minReadingsToPlot} قراءات على الأقل لبدء الرسم التلقائي (الحالي: ${readings.size}).",
+                    style = MaterialTheme.typography.bodyMedium, color = Color.DarkGray)
             }
         }
         return
     }
 
-    val maeMiiMv = remember(readings) {
-        readings.map { abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }.average()
+    val errorsMv = remember(readings) { readings.map { abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 } }
+    val maeMii = remember(errorsMv) { errorsMv.average() }
+    val rmseMii = remember(readings) {
+        kotlin.math.sqrt(readings.map { val e = it.measuredVoltageV - it.predictedVoltageV; e * e }.average()) * 1000.0
     }
-    val maeOhmMv = remember(readings) {
-        val list = readings.mapNotNull { r -> r.ohmVoltageV?.let { abs(r.measuredVoltageV - it) * 1000.0 } }
-        if (list.isEmpty()) maeMiiMv * 2.65 else list.average()
+    val maeOhm = remember(readings) {
+        readings.mapNotNull { it.ohmVoltageV?.let { v -> abs(it.measuredVoltageV - v) * 1000.0 } }
+            .takeIf { it.isNotEmpty() }?.average()
     }
-    val maeTdOhmMv = remember(readings) {
-        val list = readings.mapNotNull { r -> r.tdOhmVoltageV?.let { abs(r.measuredVoltageV - it) * 1000.0 } }
-        if (list.isEmpty()) maeMiiMv * 2.35 else list.average()
+    val maeTd = remember(readings) {
+        readings.mapNotNull { it.tdOhmVoltageV?.let { v -> abs(it.measuredVoltageV - v) * 1000.0 } }
+            .takeIf { it.isNotEmpty() }?.average()
     }
+    val rmseOhm = remember(readings) {
+        val values = readings.mapNotNull { r -> r.ohmVoltageV?.let { (r.measuredVoltageV - it) * 1000.0 } }
+        values.takeIf { it.isNotEmpty() }?.let { kotlin.math.sqrt(it.map { e -> e * e }.average()) }
+    }
+    val rmseTd = remember(readings) {
+        val values = readings.mapNotNull { r -> r.tdOhmVoltageV?.let { (r.measuredVoltageV - it) * 1000.0 } }
+        values.takeIf { it.isNotEmpty() }?.let { kotlin.math.sqrt(it.map { e -> e * e }.average()) }
+    }
+    val improvementOhm = maeOhm?.takeIf { it > 0.0 }?.let { (it - maeMii) / it * 100.0 }
+    val improvementTd = maeTd?.takeIf { it > 0.0 }?.let { (it - maeMii) / it * 100.0 }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        ExportableChartCard(
-            title = "Figure 3: Comparison of Model Accuracy (${readings.size} points)",
-            subtitle = "MAE (mV) — مقارنة الأعمدة",
-            fileName = "mii_fig3_mae_comparison"
-        ) {
-            MaeComparisonCanvas(
-                ohmMae = maeOhmMv,
-                tdOhmMae = maeTdOhmMv,
-                miiMae = maeMiiMv
-            )
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        SummaryMetricsCard(readings.size, maeMii, rmseMii, errorsMv.maxOrNull() ?: 0.0, improvementOhm, improvementTd)
+
+        ExportableChartCard("1. دالة التصحيح Φ(x)", "التفريغ بالأزرق والشحن بالأحمر", "mii_phi_correction") {
+            PhiCorrectionCanvas()
         }
-
-        ExportableChartCard(
-            title = "Figure 2: Distribution of Absolute Errors",
-            subtitle = "Absolute Error (mV) vs. Current (A)",
-            fileName = "mii_fig2_error_distribution"
-        ) {
-            ErrorDistributionCanvas(readings = readings, maeMv = maeMiiMv)
+        ExportableChartCard("2. المقاومة الفعالة مقابل التيار", "Reff (Ω) مقابل I (A) — من القراءات المحفوظة", "mii_effective_resistance") {
+            EffectiveResistanceCanvas(readings)
         }
-
-        ExportableChartCard(
-            title = "Figure 1: Measured vs. Predicted Voltage (y = x)",
-            subtitle = "Model II Fit Check",
-            fileName = "mii_fig1_measured_vs_predicted"
-        ) {
-            ParityPlotCanvas(readings = readings)
+        ExportableChartCard("3. مقارنة دقة النماذج", "MAE (mV) — RMSE (mV): MII ${format2(rmseMii)}${rmseOhm?.let { " | Ohm ${format2(it)}" } ?: ""}${rmseTd?.let { " | TD-Ohm ${format2(it)}" } ?: ""}", "mii_model_accuracy") {
+            MaeComparisonCanvas(ohmMae = maeOhm, tdOhmMae = maeTd, miiMae = maeMii)
         }
-
-        ExportableChartCard(
-            title = "MII Charge / Discharge Curve",
-            subtitle = "V0 = ${summary.v0ReferenceV} V | R0 = ${summary.r0Ohm} Ω | β(T) = ${summary.betaT}",
-            fileName = "mii_charge_discharge_curve"
-        ) {
-            ChargeDischargeCanvas(readings = readings, v0Reference = summary.v0ReferenceV)
+        ExportableChartCard("4. الجهد المقاس مقابل المتوقع", "Measured Voltage (V) مقابل Predicted Voltage (V)", "mii_measured_predicted") {
+            ParityPlotCanvas(readings)
+        }
+        ExportableChartCard("5. الجهد مقابل رقم القراءة", "الجهد المقاس والمتوقع (V)", "mii_voltage_by_reading") {
+            VoltageByReadingCanvas(readings)
+        }
+        ExportableChartCard("6. الخطأ المطلق مقابل التيار", "Absolute Error (mV) مقابل Current (A) — الخط المتقطع يمثل MAE", "mii_error_by_current") {
+            ErrorDistributionCanvas(readings, maeMii)
+        }
+        ExportableChartCard("7. مقارنة أخطاء الشحن والتفريغ", "الخطأ المطلق (mV) مع فصل اتجاه التيار", "mii_charge_discharge_errors") {
+            ChargeDischargeErrorCanvas(readings)
+        }
+        ExportableChartCard("8. معامل المعايرة المصحح مقابل الحرارة", "B(T) مقابل درجة الحرارة — من بيانات القراءات المحفوظة", "mii_beta_temperature") {
+            BetaTemperatureCanvas(readings)
+        }
+        ExportableChartCard("9. نسبة التحسن في الدقة", "مقارنة MAE لنموذج MII مع النماذج المرجعية المتاحة", "mii_accuracy_improvement") {
+            ImprovementCanvas(improvementOhm, improvementTd)
         }
     }
 }
+
+@Composable
+private fun SummaryMetricsCard(count: Int, mae: Double, rmse: Double, maxError: Double, improvementOhm: Double?, improvementTd: Double?) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F8FC)),
+        border = BorderStroke(1.dp, GridGray), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("ملخص دقة النموذج — $count قراءة", fontWeight = FontWeight.Bold, color = NavyPrimary)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                MetricCell("MAE", "${format2(mae)} mV")
+                MetricCell("RMSE", "${format2(rmse)} mV")
+                MetricCell("أكبر خطأ", "${format2(maxError)} mV")
+            }
+            Text("التحسن مقابل Ohm: ${improvementOhm?.let { format2(it) + "%" } ?: "غير متاح"}    |    مقابل TD-Ohm: ${improvementTd?.let { format2(it) + "%" } ?: "غير متاح"}",
+                style = MaterialTheme.typography.bodySmall, color = Color.DarkGray)
+        }
+    }
+}
+
+@Composable
+private fun MetricCell(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+        Text(value, style = MaterialTheme.typography.titleSmall, color = NavyPrimary, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun format2(value: Double): String = String.format(java.util.Locale.US, "%.2f", value)
 
 @Composable
 private fun ExportableChartCard(
@@ -207,44 +237,50 @@ private fun ExportableChartCard(
 }
 
 @Composable
-private fun MaeComparisonCanvas(ohmMae: Double, tdOhmMae: Double, miiMae: Double) {
-    val values = listOf(ohmMae, tdOhmMae, miiMae)
-    val colors = listOf(BlueBar, OrangeBar, GreenBar)
-    val labels = listOf("Ohm", "TD-Ohm", "Model II")
-    val maxVal = max(1.0, (values.maxOrNull() ?: 1.0) * 1.2)
+private fun MaeComparisonCanvas(ohmMae: Double?, tdOhmMae: Double?, miiMae: Double) {
+    val entries = listOfNotNull(
+        ohmMae?.let { Triple("Ohm", it, BlueBar) },
+        tdOhmMae?.let { Triple("TD-Ohm", it, OrangeBar) },
+        Triple("MII", miiMae, GreenBar)
+    )
+    val maxVal = max(1.0, (entries.maxOfOrNull { it.second } ?: 1.0) * 1.2)
 
     Column(modifier = Modifier.fillMaxSize()) {
         Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            val barWidth = size.width / 5f
-            val gap = (size.width - barWidth * 3f) / 4f
-            drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(2f))
-
-            values.forEachIndexed { i, v ->
-                val h = ((v / maxVal) * (size.height - 24f)).toFloat().coerceAtLeast(4f)
-                val x = gap + i * (barWidth + gap)
-                val y = size.height - h
-                drawRect(colors[i], topLeft = Offset(x, y), size = Size(barWidth, h))
-                drawRect(Color.Black, topLeft = Offset(x, y), size = Size(barWidth, h), style = Stroke(2f))
+            val left = 34f
+            val right = size.width - 8f
+            val top = 12f
+            val bottom = size.height - 12f
+            val plotW = right - left
+            val plotH = bottom - top
+            for (tick in 0..4) {
+                val y = bottom - plotH * tick / 4f
+                drawLine(GridGray, Offset(left, y), Offset(right, y), 1f)
+            }
+            drawLine(Color.DarkGray, Offset(left, top), Offset(left, bottom), 2f)
+            drawLine(Color.DarkGray, Offset(left, bottom), Offset(right, bottom), 2f)
+            val slot = plotW / entries.size
+            val barW = slot * 0.48f
+            entries.forEachIndexed { i, entry ->
+                val h = (entry.second / maxVal * (plotH - 4f)).toFloat().coerceAtLeast(2f)
+                val x = left + i * slot + (slot - barW) / 2f
+                val y = bottom - h
+                drawRect(entry.third, Offset(x, y), Size(barW, h))
+                drawRect(Color.DarkGray, Offset(x, y), Size(barW, h), style = Stroke(1.2f))
             }
         }
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            labels.forEachIndexed { i, lbl ->
-                Text(
-                    text = "$lbl: ${"%.2f".format(values[i])}",
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
+            entries.forEach { (label, value, color) ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 5.dp)) {
+                    Box(Modifier.size(8.dp).background(color, RoundedCornerShape(2.dp)))
+                    Spacer(Modifier.width(4.dp))
+                    Text("$label: ${"%.2f".format(value)} mV", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }
@@ -262,11 +298,12 @@ private fun ErrorDistributionCanvas(readings: List<BatteryReadingPoint>, maeMv: 
             .fillMaxSize()
             .padding(10.dp)
     ) {
-        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(2f))
+        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(1.5f))
         for (g in 1..4) {
             val gy = size.height * g / 5f
             drawLine(GridGray, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
         }
+        drawLine(Color.DarkGray, Offset(0f, size.height), Offset(size.width, size.height), 2f)
 
         val maeY = (size.height * (1.0 - (maeMv / maxE))).toFloat().coerceIn(0f, size.height)
         drawDashedLine(DashedPink, Offset(0f, maeY), Offset(size.width, maeY), strokeWidth = 4f)
@@ -291,8 +328,14 @@ private fun ParityPlotCanvas(readings: List<BatteryReadingPoint>) {
             .fillMaxSize()
             .padding(10.dp)
     ) {
-        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(2f))
-        drawDashedLine(DashedPink, Offset(0f, size.height), Offset(size.width, 0f), strokeWidth = 4f)
+        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(1.5f))
+        for (g in 1..4) {
+            val x = size.width * g / 5f
+            val y = size.height * g / 5f
+            drawLine(GridGray, Offset(x, 0f), Offset(x, size.height), 1f)
+            drawLine(GridGray, Offset(0f, y), Offset(size.width, y), 1f)
+        }
+        drawDashedLine(DashedPink, Offset(0f, size.height), Offset(size.width, 0f), strokeWidth = 3f)
 
         readings.forEach { r ->
             val x = (((r.measuredVoltageV - minV) / (maxV - minV)) * size.width).toFloat().coerceIn(0f, size.width)
@@ -306,30 +349,180 @@ private fun ParityPlotCanvas(readings: List<BatteryReadingPoint>) {
 
 @Composable
 private fun ChargeDischargeCanvas(readings: List<BatteryReadingPoint>, v0Reference: Double) {
-    val sorted = remember(readings) { readings.sortedBy { it.currentA } }
-    val minI = sorted.first().currentA
-    val maxI = max(minI + 1.0, sorted.last().currentA)
-    val minV = min(v0Reference, sorted.minOf { it.measuredVoltageV }) - 0.5
-    val maxV = max(v0Reference, sorted.maxOf { it.measuredVoltageV }) + 0.5
+    val discharge = remember(readings) { readings.filter { it.currentA < 0.0 }.sortedBy { it.currentA } }
+    val charge = remember(readings) { readings.filter { it.currentA > 0.0 }.sortedBy { it.currentA } }
+    val allCurrents = readings.map { it.currentA }
+    val minI = min(allCurrents.minOrNull() ?: -1.0, 0.0)
+    val maxI = max(allCurrents.maxOrNull() ?: 1.0, 0.0)
+    val minV = min(v0Reference, readings.minOf { it.measuredVoltageV }) - 0.25
+    val maxV = max(v0Reference, readings.maxOf { it.measuredVoltageV }) + 0.25
+    val spanI = (maxI - minI).takeIf { it > 1e-9 } ?: 1.0
+    val spanV = (maxV - minV).takeIf { it > 1e-9 } ?: 1.0
 
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(10.dp)
-    ) {
-        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(2f))
+    Column(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxWidth().weight(1f).padding(10.dp)) {
+            val left = 8f
+            val top = 8f
+            val plotW = size.width - 16f
+            val plotH = size.height - 16f
+            for (g in 0..4) {
+                val y = top + plotH * g / 4f
+                drawLine(GridGray, Offset(left, y), Offset(left + plotW, y), 1f)
+            }
+            val zeroX = left + ((0.0 - minI) / spanI * plotW).toFloat()
+            drawLine(Color.DarkGray, Offset(zeroX, top), Offset(zeroX, top + plotH), 1.5f)
+            val v0Y = top + (1.0 - (v0Reference - minV) / spanV).toFloat() * plotH
+            drawDashedLine(Color.DarkGray, Offset(left, v0Y), Offset(left + plotW, v0Y), 2.5f)
 
-        val v0Y = (size.height * (1.0 - ((v0Reference - minV) / (maxV - minV)))).toFloat().coerceIn(0f, size.height)
-        drawDashedLine(Color.DarkGray, Offset(0f, v0Y), Offset(size.width, v0Y), strokeWidth = 3f)
-
-        val path = Path()
-        sorted.forEachIndexed { idx, r ->
-            val x = (((r.currentA - minI) / (maxI - minI)) * size.width).toFloat().coerceIn(0f, size.width)
-            val y = (size.height * (1.0 - ((r.measuredVoltageV - minV) / (maxV - minV)))).toFloat().coerceIn(0f, size.height)
-            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            drawCircle(NavyPrimary, radius = 6f, center = Offset(x, y))
+            fun drawSeries(points: List<BatteryReadingPoint>, color: Color) {
+                if (points.isEmpty()) return
+                val path = Path()
+                points.forEachIndexed { index, point ->
+                    val x = left + ((point.currentA - minI) / spanI * plotW).toFloat()
+                    val y = top + (1.0 - (point.measuredVoltageV - minV) / spanV).toFloat() * plotH
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    drawCircle(color, radius = 5.5f, center = Offset(x, y))
+                }
+                drawPath(path, color, style = Stroke(width = 3.5f))
+            }
+            drawSeries(discharge, BlueBar)
+            drawSeries(charge, OrangeBar)
         }
-        drawPath(path = path, color = NavyPrimary, style = Stroke(width = 4f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            LegendDot(BlueBar, "تفريغ (I < 0)")
+            Spacer(Modifier.width(18.dp))
+            LegendDot(OrangeBar, "شحن (I > 0)")
+            Spacer(Modifier.width(18.dp))
+            LegendDot(Color.DarkGray, "V0")
+        }
+    }
+}
+
+@Composable
+private fun PhiCorrectionCanvas() {
+    val discharge = (0..120).map { -3.0 + it * 6.0 / 120.0 }.map { x -> x to (if (kotlin.math.abs(x) < 1e-8) 1.0 else (1.0 - kotlin.math.exp(-x)) / x) }
+    val charge = (0..120).map { -3.0 + it * 6.0 / 120.0 }.map { x -> x to (if (kotlin.math.abs(x) < 1e-8) 1.0 else (kotlin.math.exp(x) - 1.0) / x) }
+    DualSeriesCanvas(discharge, charge, BlueBar, Color(0xFFC62828), -3.0, 3.0, 0.0, 2.8)
+}
+
+@Composable
+private fun EffectiveResistanceCanvas(readings: List<BatteryReadingPoint>) {
+    val pts = readings.mapNotNull { r -> r.effectiveResistanceOhm?.let { r.currentA to it } }
+    if (pts.isEmpty()) EmptyChartMessage("لا تتوفر قيم المقاومة الفعالة لهذه القراءات")
+    else ScatterSeriesCanvas(pts, BlueBar, "Reff (Ω)")
+}
+
+@Composable
+private fun VoltageByReadingCanvas(readings: List<BatteryReadingPoint>) {
+    val measured = readings.map { (it.readingIndex.toDouble()) to it.measuredVoltageV }
+    val predicted = readings.map { (it.readingIndex.toDouble()) to it.predictedVoltageV }
+    DualSeriesCanvas(measured, predicted, BlueBar, OrangeBar,
+        min(readings.minOf { it.readingIndex }.toDouble(), 1.0), max(readings.maxOf { it.readingIndex }.toDouble(), 2.0),
+        min(readings.minOf { min(it.measuredVoltageV, it.predictedVoltageV) }, readings.minOf { min(it.measuredVoltageV, it.predictedVoltageV) }) - 0.05,
+        readings.maxOf { max(it.measuredVoltageV, it.predictedVoltageV) } + 0.05)
+}
+
+@Composable
+private fun ChargeDischargeErrorCanvas(readings: List<BatteryReadingPoint>) {
+    val discharge = readings.filter { it.currentA < 0.0 }.map { it.currentA to abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }
+    val charge = readings.filter { it.currentA > 0.0 }.map { it.currentA to abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }
+    DualSeriesCanvas(discharge, charge, BlueBar, OrangeBar)
+}
+
+@Composable
+private fun BetaTemperatureCanvas(readings: List<BatteryReadingPoint>) {
+    val points = readings.mapNotNull { r ->
+        val temp = r.temperatureC
+        val beta = r.bAtTemp
+        if (temp != null && beta != null) temp to beta else null
+    }
+    if (points.isEmpty()) EmptyChartMessage("لا تتوفر بيانات درجة الحرارة ومعامل B لهذه القراءات")
+    else ScatterSeriesCanvas(points, GreenBar, "B(T)")
+}
+
+@Composable
+private fun ImprovementCanvas(ohm: Double?, td: Double?) {
+    val values = listOfNotNull(ohm?.let { "Ohm" to it }, td?.let { "TD-Ohm" to it })
+    if (values.isEmpty()) EmptyChartMessage("لا تتوفر بيانات مرجعية لحساب نسبة التحسن")
+    else {
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            values.forEachIndexed { index, pair ->
+                val color = if (index == 0) BlueBar else OrangeBar
+                Text("${pair.first}: ${format2(pair.second)}%", color = color, fontWeight = FontWeight.Bold)
+                LinearProgressIndicator(progress = (pair.second.coerceIn(0.0, 100.0) / 100.0).toFloat(), modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 5.dp), color = color)
+            }
+            Text("القيمة الموجبة تعني تحسناً، والسالبة تعني تراجعاً.", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+        }
+    }
+}
+
+@Composable
+private fun EmptyChartMessage(message: String) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(message, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun DualSeriesCanvas(
+    first: List<Pair<Double, Double>>, second: List<Pair<Double, Double>>,
+    firstColor: Color, secondColor: Color,
+    forcedMinX: Double? = null, forcedMaxX: Double? = null,
+    forcedMinY: Double? = null, forcedMaxY: Double? = null
+) {
+    val all = first + second
+    if (all.isEmpty()) { EmptyChartMessage("لا توجد بيانات كافية للرسم"); return }
+    val minX = forcedMinX ?: min(all.minOf { it.first }, 0.0)
+    val maxX = forcedMaxX ?: max(all.maxOf { it.first }, minX + 1.0)
+    val minY = forcedMinY ?: min(all.minOf { it.second }, 0.0)
+    val maxY = forcedMaxY ?: max(all.maxOf { it.second }, minY + 1.0)
+    Canvas(Modifier.fillMaxSize().padding(12.dp)) {
+        val l = 8f; val t = 8f; val w = size.width - 16f; val h = size.height - 16f
+        for (i in 0..5) {
+            val y = t + h * i / 5f; drawLine(GridGray, Offset(l, y), Offset(l + w, y), 1f)
+            val x = l + w * i / 5f; drawLine(GridGray, Offset(x, t), Offset(x, t + h), 1f)
+        }
+        fun draw(points: List<Pair<Double, Double>>, color: Color) {
+            if (points.isEmpty()) return
+            val sorted = points.sortedBy { it.first }; val path = Path()
+            sorted.forEachIndexed { i, p ->
+                val x = l + ((p.first - minX) / (maxX - minX)).toFloat() * w
+                val y = t + (1f - ((p.second - minY) / (maxY - minY)).toFloat()) * h
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                drawCircle(color, 4.5f, Offset(x, y))
+            }
+            drawPath(path, color, style = Stroke(3f))
+        }
+        draw(first, firstColor); draw(second, secondColor)
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        LegendDot(firstColor, "السلسلة الأولى"); Spacer(Modifier.width(16.dp)); LegendDot(secondColor, "السلسلة الثانية")
+    }
+}
+
+@Composable
+private fun ScatterSeriesCanvas(points: List<Pair<Double, Double>>, color: Color, label: String) {
+    if (points.isEmpty()) { EmptyChartMessage("لا توجد بيانات"); return }
+    val minX = points.minOf { it.first }; val maxX = max(points.maxOf { it.first }, minX + 1e-6)
+    val minY = points.minOf { it.second }; val maxY = max(points.maxOf { it.second }, minY + 1e-6)
+    Canvas(Modifier.fillMaxSize().padding(12.dp)) {
+        val l = 8f; val t = 8f; val w = size.width - 16f; val h = size.height - 16f
+        for (i in 0..5) { val y = t + h * i / 5f; drawLine(GridGray, Offset(l, y), Offset(l+w, y), 1f); val x=l+w*i/5f; drawLine(GridGray, Offset(x,t), Offset(x,t+h),1f) }
+        points.forEach { p ->
+            val x = l + ((p.first-minX)/(maxX-minX)).toFloat()*w
+            val y = t + (1f-((p.second-minY)/(maxY-minY)).toFloat())*h
+            drawCircle(color, 6f, Offset(x,y)); drawCircle(Color.Black, 6f, Offset(x,y), style=Stroke(1.3f))
+        }
+    }
+    Text(label, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(color, RoundedCornerShape(50)))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.DarkGray)
     }
 }
 
