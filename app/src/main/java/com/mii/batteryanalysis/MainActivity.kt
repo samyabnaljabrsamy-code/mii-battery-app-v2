@@ -608,7 +608,14 @@ private fun AnalysisScreen(
                 measuredVoltageV = vMeas,
                 predictedVoltageV = r.vPred,
                 ohmVoltageV = r.v0 + r.current * r.r0,
-                tdOhmVoltageV = r.v0 + r.current * r.rEff
+                tdOhmVoltageV = r.v0 + r.current * r.rEff,
+                readingIndex = r.index,
+                temperatureC = r.temperatureC,
+                effectiveResistanceOhm = r.rEff,
+                bAtTemp = r.bAtTemp,
+                v0V = r.v0,
+                r0Ohm = r.r0,
+                iRefA = r.iRef
             )
         }
     }
