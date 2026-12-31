@@ -3,6 +3,8 @@ package com.mii.batteryanalysis
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -67,9 +69,58 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MiiBatteryApp() {
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
-    var thermalCorrectionEnabled by remember { mutableStateOf(true) }
-
     val context = LocalContext.current
+    val settingsPrefs = remember(context) {
+        context.getSharedPreferences("mii_app_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var thermalCorrectionEnabled by remember(context) {
+        mutableStateOf(settingsPrefs.getBoolean("thermal_correction_enabled", true))
+    }
+    var backupStatus by remember(context) {
+        mutableStateOf(
+            settingsPrefs.getLong("last_backup_at", 0L).takeIf { it > 0L }?.let {
+                "آخر نسخة احتياطية: " + SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault()).format(Date(it))
+            } ?: "لم يتم إنشاء نسخة احتياطية بعد."
+        )
+    }
+    var pendingBackupText by remember { mutableStateOf<String?>(null) }
+    var showRestoreConfirmation by remember { mutableStateOf(false) }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            backupStatus = "تم إلغاء إنشاء النسخة الاحتياطية."
+        } else {
+            try {
+                val backupJson = MiiBackupManager.createBackup(context)
+                val output = context.contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("تعذر فتح ملف النسخة للحفظ.")
+                output.use { it.write(backupJson.toByteArray(Charsets.UTF_8)) }
+                val savedAt = System.currentTimeMillis()
+                settingsPrefs.edit().putLong("last_backup_at", savedAt).apply()
+                backupStatus = "تم إنشاء النسخة الاحتياطية بنجاح: " +
+                    SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault()).format(Date(savedAt))
+            } catch (error: Exception) {
+                backupStatus = "تعذر إنشاء النسخة الاحتياطية: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("تعذر قراءة ملف النسخة الاحتياطية.")
+                pendingBackupText = input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                showRestoreConfirmation = true
+            } catch (error: Exception) {
+                backupStatus = "تعذرت قراءة الملف: ${error.localizedMessage ?: "خطأ غير معروف"}"
+            }
+        }
+    }
     // Load battery profiles from persistent local storage.
     val profiles = remember(context) {
         mutableStateListOf<BatteryProfile>().apply {
@@ -186,7 +237,18 @@ fun MiiBatteryApp() {
         AppScreen.SETTINGS -> SettingsScreen(
             profiles = profiles,
             thermalEnabled = thermalCorrectionEnabled,
-            onToggleThermal = { thermalCorrectionEnabled = it },
+            onToggleThermal = {
+                thermalCorrectionEnabled = it
+                settingsPrefs.edit().putBoolean("thermal_correction_enabled", it).apply()
+            },
+            backupStatus = backupStatus,
+            onCreateBackup = {
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                createBackupLauncher.launch("MII_Backup_$stamp.json")
+            },
+            onChooseRestore = {
+                restoreBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
             onSaveProfiles = { updatedProfiles ->
                 if (BatteryProfileStorage.save(context, updatedProfiles)) {
                     profiles.clear()
@@ -199,6 +261,48 @@ fun MiiBatteryApp() {
 
         AppScreen.APP_INFO -> AppInfoScreen(
             onBack = { currentScreen = AppScreen.SETTINGS }
+        )
+    }
+
+    if (showRestoreConfirmation) {
+        AlertDialog(
+            onDismissRequest = {
+                showRestoreConfirmation = false
+                pendingBackupText = null
+            },
+            title = { Text("تأكيد استعادة النسخة الاحتياطية") },
+            text = {
+                Text("ستُستبدل الاختبارات والقراءات وأنواع البطاريات والإعدادات الحالية بالبيانات الموجودة في ملف النسخة. هل تريد المتابعة؟")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val backupText = pendingBackupText
+                    showRestoreConfirmation = false
+                    pendingBackupText = null
+                    if (backupText != null) {
+                        try {
+                            val summary = MiiBackupManager.restoreBackup(context, backupText)
+                            tests.clear()
+                            tests.addAll(TestStorage.load(context))
+                            profiles.clear()
+                            profiles.addAll(BatteryProfileStorage.load(context))
+                            thermalCorrectionEnabled = settingsPrefs.getBoolean("thermal_correction_enabled", true)
+                            activeTestIndex = 0
+                            lastSavedReading = null
+                            lastCalcOutput = null
+                            backupStatus = "تمت الاستعادة: ${summary.testCount} اختبار، ${summary.readingCount} قراءة، و${summary.batteryProfileCount} نوع بطارية."
+                        } catch (error: Exception) {
+                            backupStatus = "فشلت الاستعادة: ${error.localizedMessage ?: "ملف غير صالح"}"
+                        }
+                    }
+                }) { Text("استعادة البيانات") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showRestoreConfirmation = false
+                    pendingBackupText = null
+                }) { Text("إلغاء") }
+            }
         )
     }
 }
@@ -704,6 +808,9 @@ private fun SettingsScreen(
     thermalEnabled: Boolean,
     onToggleThermal: (Boolean) -> Unit,
     onSaveProfiles: (List<BatteryProfile>) -> Unit,
+    backupStatus: String,
+    onCreateBackup: () -> Unit,
+    onChooseRestore: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -774,6 +881,36 @@ private fun SettingsScreen(
                     }
                     Switch(checked = thermalEnabled, onCheckedChange = onToggleThermal)
                 }
+            }
+
+            SectionCard(title = "النسخ الاحتياطي واستعادة البيانات") {
+                Text(
+                    "احفظ نسخة من الاختبارات والقراءات وأنواع البطاريات ومعاملات المعايرة والإعدادات. يمكنك اختيار Google Drive من نافذة حفظ الملفات إذا كان متاحاً على جهازك.",
+                    fontSize = 13.sp,
+                    color = Color.Gray
+                )
+                Button(
+                    onClick = onCreateBackup,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.CloudUpload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("إنشاء نسخة احتياطية")
+                }
+                OutlinedButton(
+                    onClick = onChooseRestore,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("استعادة نسخة احتياطية")
+                }
+                Text(backupStatus, fontSize = 12.sp, color = NavyMid)
+                Text(
+                    "الاستعادة تستبدل البيانات الحالية بالبيانات الموجودة في النسخة بعد تأكيدك.",
+                    fontSize = 12.sp,
+                    color = Color.Gray
+                )
             }
 
             SectionCard(title = "حول التطبيق") {
