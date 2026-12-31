@@ -1,8 +1,10 @@
 package com.mii.batteryanalysis
 
 import android.content.ContentValues
+import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.provider.MediaStore
 import android.view.View
@@ -197,15 +199,30 @@ private fun ExportableChartCard(
                     Text(title, fontWeight = FontWeight.Bold, color = NavyPrimary)
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
-                OutlinedButton(
-                    onClick = {
-                        val view = chartViewRef ?: return@OutlinedButton
-                        val saved = saveViewAsPng(context, view, fileName)
-                        exportedMsg = if (saved) "تم حفظ PNG" else "تعذر الحفظ"
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text("PNG", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val view = chartViewRef ?: return@OutlinedButton
+                            val saved = saveViewAsPng(context, view, fileName)
+                            exportedMsg = if (saved) "تم حفظ PNG في مجلد الصور" else "تعذر الحفظ"
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("PNG", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val view = chartViewRef ?: return@OutlinedButton
+                            val uri = saveViewAsPdf(context, view, fileName)
+                            if (uri != null) {
+                                exportedMsg = "تم إنشاء PDF وفتحه للمعاينة والطباعة"
+                                openChartPdf(context, uri)
+                            } else exportedMsg = "تعذر إنشاء PDF"
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("PDF", style = MaterialTheme.typography.labelMedium)
+                    }
                 }
             }
 
@@ -563,5 +580,65 @@ private fun saveViewAsPng(context: Context, view: View, fileName: String): Boole
         true
     } catch (_: Exception) {
         false
+    }
+}
+
+
+private fun saveViewAsPdf(context: Context, view: View, fileName: String): android.net.Uri? {
+    if (view.width <= 0 || view.height <= 0) return null
+    val scale = 2
+    val bitmap = Bitmap.createBitmap(view.width * scale, view.height * scale, Bitmap.Config.ARGB_8888)
+    val bitmapCanvas = android.graphics.Canvas(bitmap)
+    bitmapCanvas.scale(scale.toFloat(), scale.toFloat())
+    view.draw(bitmapCanvas)
+
+    val document = PdfDocument()
+    return try {
+        val pageWidth = 842
+        val pageHeight = 595
+        val page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create())
+        val margin = 24f
+        val availableWidth = pageWidth - margin * 2
+        val availableHeight = pageHeight - margin * 2
+        val factor = min(availableWidth / bitmap.width, availableHeight / bitmap.height)
+        val drawWidth = bitmap.width * factor
+        val drawHeight = bitmap.height * factor
+        val left = (pageWidth - drawWidth) / 2f
+        val top = (pageHeight - drawHeight) / 2f
+        page.canvas.drawColor(android.graphics.Color.WHITE)
+        page.canvas.drawBitmap(bitmap, null, android.graphics.RectF(left, top, left + drawWidth, top + drawHeight), android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG))
+        document.finishPage(page)
+
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, "${fileName}.pdf")
+            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) put(MediaStore.Downloads.RELATIVE_PATH, "Download/MII_Battery/Charts")
+        }
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
+        val uri = context.contentResolver.insert(collection, values) ?: return null
+        context.contentResolver.openOutputStream(uri)?.use { document.writeTo(it) }
+        uri
+    } catch (_: Exception) {
+        null
+    } finally {
+        document.close()
+        bitmap.recycle()
+    }
+}
+
+private fun openChartPdf(context: Context, uri: android.net.Uri) {
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/pdf")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "معاينة الرسم / الطباعة"))
+    } catch (_: Exception) {
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(share, "مشاركة الرسم PDF"))
     }
 }
