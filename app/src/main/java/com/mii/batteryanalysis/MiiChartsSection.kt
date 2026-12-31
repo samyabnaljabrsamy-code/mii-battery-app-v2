@@ -24,6 +24,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Typeface
+import java.util.Locale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -253,6 +257,22 @@ private fun ExportableChartCard(
     }
 }
 
+private fun DrawScope.chartLabel(text: String, x: Float, y: Float, size: Float = 10f, color: Int = android.graphics.Color.DKGRAY, align: AndroidPaint.Align = AndroidPaint.Align.CENTER) {
+    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        textSize = size * density
+        textAlign = align
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+    }
+    drawContext.canvas.nativeCanvas.drawText(text, x, y, paint)
+}
+
+private fun tickText(value: Double): String = when {
+    abs(value) >= 100.0 -> String.format(Locale.US, "%.0f", value)
+    abs(value) >= 10.0 -> String.format(Locale.US, "%.1f", value)
+    else -> String.format(Locale.US, "%.2f", value)
+}
+
 @Composable
 private fun MaeComparisonCanvas(ohmMae: Double?, tdOhmMae: Double?, miiMae: Double) {
     val entries = listOfNotNull(
@@ -266,15 +286,17 @@ private fun MaeComparisonCanvas(ohmMae: Double?, tdOhmMae: Double?, miiMae: Doub
         Canvas(
             modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            val left = 34f
-            val right = size.width - 8f
-            val top = 12f
-            val bottom = size.height - 12f
+            val left = 48f
+            val right = size.width - 12f
+            val top = 22f
+            val bottom = size.height - 30f
             val plotW = right - left
             val plotH = bottom - top
             for (tick in 0..4) {
+                val value = maxVal * tick / 4.0
                 val y = bottom - plotH * tick / 4f
                 drawLine(GridGray, Offset(left, y), Offset(right, y), 1f)
+                chartLabel(tickText(value), left - 7f, y + 4f, 9f, align = AndroidPaint.Align.RIGHT)
             }
             drawLine(Color.DarkGray, Offset(left, top), Offset(left, bottom), 2f)
             drawLine(Color.DarkGray, Offset(left, bottom), Offset(right, bottom), 2f)
@@ -286,7 +308,10 @@ private fun MaeComparisonCanvas(ohmMae: Double?, tdOhmMae: Double?, miiMae: Doub
                 val y = bottom - h
                 drawRect(entry.third, Offset(x, y), Size(barW, h))
                 drawRect(Color.DarkGray, Offset(x, y), Size(barW, h), style = Stroke(1.2f))
+                chartLabel(tickText(entry.second), x + barW / 2f, y - 5f, 9f)
+                chartLabel(entry.first, x + barW / 2f, bottom + 16f, 9f)
             }
+            chartLabel("MAE (mV)", left + plotW / 2f, size.height - 3f, 9f)
         }
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
@@ -309,29 +334,30 @@ private fun ErrorDistributionCanvas(readings: List<BatteryReadingPoint>, maeMv: 
     val maxI = max(minI + 1.0, readings.maxOf { it.currentA })
     val errors = readings.map { abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }
     val maxE = max(maeMv * 1.5, (errors.maxOrNull() ?: 10.0) * 1.15)
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(10.dp)
-    ) {
-        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(1.5f))
-        for (g in 1..4) {
-            val gy = size.height * g / 5f
-            drawLine(GridGray, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+    Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+        val left = 48f; val right = size.width - 12f; val top = 14f; val bottom = size.height - 32f
+        val w = right-left; val h = bottom-top
+        for (g in 0..4) {
+            val f = g/4f; val y = bottom-h*f
+            drawLine(GridGray, Offset(left,y), Offset(right,y), 1f)
+            chartLabel(tickText(maxE*g/4.0), left-7f, y+4f, 9f, align=AndroidPaint.Align.RIGHT)
+            val x = left+w*f
+            drawLine(GridGray, Offset(x,top), Offset(x,bottom), 1f)
+            chartLabel(tickText(minI+(maxI-minI)*g/4.0), x, bottom+15f, 9f)
         }
-        drawLine(Color.DarkGray, Offset(0f, size.height), Offset(size.width, size.height), 2f)
-
-        val maeY = (size.height * (1.0 - (maeMv / maxE))).toFloat().coerceIn(0f, size.height)
-        drawDashedLine(DashedPink, Offset(0f, maeY), Offset(size.width, maeY), strokeWidth = 4f)
-
+        drawLine(Color.DarkGray, Offset(left,top), Offset(left,bottom), 2f)
+        drawLine(Color.DarkGray, Offset(left,bottom), Offset(right,bottom), 2f)
+        val maeY = bottom - (maeMv/maxE).toFloat()*h
+        drawDashedLine(DashedPink, Offset(left,maeY), Offset(right,maeY), 3f)
+        chartLabel("MAE ${format2(maeMv)} mV", right-3f, maeY-5f, 9f, color=android.graphics.Color.rgb(190,70,95), align=AndroidPaint.Align.RIGHT)
         readings.forEachIndexed { idx, r ->
-            val nx = ((r.currentA - minI) / (maxI - minI)).toFloat().coerceIn(0f, 1f)
-            val ny = (errors[idx] / maxE).toFloat().coerceIn(0f, 1f)
-            val center = Offset(nx * size.width, size.height * (1f - ny))
-            drawCircle(BlueBar, radius = 8f, center = center)
-            drawCircle(Color.Black, radius = 8f, center = center, style = Stroke(2f))
+            val nx = ((r.currentA-minI)/(maxI-minI)).toFloat().coerceIn(0f,1f)
+            val ny = (errors[idx]/maxE).toFloat().coerceIn(0f,1f)
+            val c = Offset(left+nx*w, bottom-ny*h)
+            drawCircle(BlueBar, 5.5f, c); drawCircle(Color.Black, 5.5f, c, style=Stroke(1.2f))
         }
+        chartLabel("التيار I (A)", left+w/2f, size.height-3f, 10f)
+        chartLabel("الخطأ (mV)", 8f, 12f, 9f, align=AndroidPaint.Align.LEFT)
     }
 }
 
@@ -339,28 +365,28 @@ private fun ErrorDistributionCanvas(readings: List<BatteryReadingPoint>, maeMv: 
 private fun ParityPlotCanvas(readings: List<BatteryReadingPoint>) {
     val minV = min(readings.minOf { it.measuredVoltageV }, readings.minOf { it.predictedVoltageV })
     val maxV = max(minV + 0.05, max(readings.maxOf { it.measuredVoltageV }, readings.maxOf { it.predictedVoltageV }))
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(10.dp)
-    ) {
-        drawRect(Color.Black, topLeft = Offset.Zero, size = size, style = Stroke(1.5f))
-        for (g in 1..4) {
-            val x = size.width * g / 5f
-            val y = size.height * g / 5f
-            drawLine(GridGray, Offset(x, 0f), Offset(x, size.height), 1f)
-            drawLine(GridGray, Offset(0f, y), Offset(size.width, y), 1f)
+    Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+        val left=48f; val right=size.width-12f; val top=12f; val bottom=size.height-32f
+        val w=right-left; val h=bottom-top
+        for(g in 0..4) {
+            val f=g/4f; val x=left+w*f; val y=bottom-h*f
+            drawLine(GridGray,Offset(x,top),Offset(x,bottom),1f)
+            drawLine(GridGray,Offset(left,y),Offset(right,y),1f)
+            val v=minV+(maxV-minV)*g/4.0
+            chartLabel(tickText(v),x,bottom+15f,9f)
+            chartLabel(tickText(v),left-7f,y+4f,9f,align=AndroidPaint.Align.RIGHT)
         }
-        drawDashedLine(DashedPink, Offset(0f, size.height), Offset(size.width, 0f), strokeWidth = 3f)
-
-        readings.forEach { r ->
-            val x = (((r.measuredVoltageV - minV) / (maxV - minV)) * size.width).toFloat().coerceIn(0f, size.width)
-            val y = (size.height * (1.0 - ((r.predictedVoltageV - minV) / (maxV - minV)))).toFloat().coerceIn(0f, size.height)
-            val center = Offset(x, y)
-            drawCircle(BlueBar, radius = 8f, center = center)
-            drawCircle(Color.Black, radius = 8f, center = center, style = Stroke(2f))
+        drawLine(Color.DarkGray,Offset(left,top),Offset(left,bottom),2f)
+        drawLine(Color.DarkGray,Offset(left,bottom),Offset(right,bottom),2f)
+        // خط التطابق المثالي: الجهد المتوقع = الجهد المقاس
+        drawLine(DashedPink,Offset(left,bottom),Offset(right,top),2.5f, pathEffect=PathEffect.dashPathEffect(floatArrayOf(10f,7f)))
+        readings.forEachIndexed { idx,r ->
+            val x=left+(((r.measuredVoltageV-minV)/(maxV-minV)).toFloat()*w)
+            val y=bottom-(((r.predictedVoltageV-minV)/(maxV-minV)).toFloat()*h)
+            val c=Offset(x,y); drawCircle(BlueBar,5.5f,c); drawCircle(Color.Black,5.5f,c,style=Stroke(1.2f))
         }
+        chartLabel("Measured Voltage (V)",left+w/2f,size.height-3f,10f)
+        chartLabel("Predicted (V)",8f,12f,9f,align=AndroidPaint.Align.LEFT)
     }
 }
 
@@ -419,14 +445,14 @@ private fun ChargeDischargeCanvas(readings: List<BatteryReadingPoint>, v0Referen
 private fun PhiCorrectionCanvas() {
     val discharge = (0..120).map { -3.0 + it * 6.0 / 120.0 }.map { x -> x to (if (kotlin.math.abs(x) < 1e-8) 1.0 else (1.0 - kotlin.math.exp(-x)) / x) }
     val charge = (0..120).map { -3.0 + it * 6.0 / 120.0 }.map { x -> x to (if (kotlin.math.abs(x) < 1e-8) 1.0 else (kotlin.math.exp(x) - 1.0) / x) }
-    DualSeriesCanvas(discharge, charge, BlueBar, Color(0xFFC62828), -3.0, 3.0, 0.0, 2.8)
+    DualSeriesCanvas(discharge, charge, BlueBar, Color(0xFFC62828), -3.0, 3.0, 0.0, 2.8, xLabel = "x = B·I/Iref", yLabel = "Φ(x)", firstLabel = "التفريغ", secondLabel = "الشحن")
 }
 
 @Composable
 private fun EffectiveResistanceCanvas(readings: List<BatteryReadingPoint>) {
     val pts = readings.mapNotNull { r -> r.effectiveResistanceOhm?.let { r.currentA to it } }
     if (pts.isEmpty()) EmptyChartMessage("لا تتوفر قيم المقاومة الفعالة لهذه القراءات")
-    else ScatterSeriesCanvas(pts, BlueBar, "Reff (Ω)")
+    else ScatterSeriesCanvas(pts, BlueBar, "Reff (Ω)", "التيار I (A)", "المقاومة (Ω)")
 }
 
 @Composable
@@ -436,14 +462,14 @@ private fun VoltageByReadingCanvas(readings: List<BatteryReadingPoint>) {
     DualSeriesCanvas(measured, predicted, BlueBar, OrangeBar,
         min(readings.minOf { it.readingIndex }.toDouble(), 1.0), max(readings.maxOf { it.readingIndex }.toDouble(), 2.0),
         min(readings.minOf { min(it.measuredVoltageV, it.predictedVoltageV) }, readings.minOf { min(it.measuredVoltageV, it.predictedVoltageV) }) - 0.05,
-        readings.maxOf { max(it.measuredVoltageV, it.predictedVoltageV) } + 0.05)
+        readings.maxOf { max(it.measuredVoltageV, it.predictedVoltageV) } + 0.05, xLabel = "رقم القراءة", yLabel = "الجهد (V)", firstLabel = "المقاس", secondLabel = "المتوقع MII")
 }
 
 @Composable
 private fun ChargeDischargeErrorCanvas(readings: List<BatteryReadingPoint>) {
     val discharge = readings.filter { it.currentA < 0.0 }.map { it.currentA to abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }
     val charge = readings.filter { it.currentA > 0.0 }.map { it.currentA to abs(it.measuredVoltageV - it.predictedVoltageV) * 1000.0 }
-    DualSeriesCanvas(discharge, charge, BlueBar, OrangeBar)
+    DualSeriesCanvas(discharge, charge, BlueBar, OrangeBar, xLabel = "التيار I (A)", yLabel = "الخطأ المطلق (mV)", firstLabel = "التفريغ", secondLabel = "الشحن")
 }
 
 @Composable
@@ -454,7 +480,7 @@ private fun BetaTemperatureCanvas(readings: List<BatteryReadingPoint>) {
         if (temp != null && beta != null) temp to beta else null
     }
     if (points.isEmpty()) EmptyChartMessage("لا تتوفر بيانات درجة الحرارة ومعامل B لهذه القراءات")
-    else ScatterSeriesCanvas(points, GreenBar, "B(T)")
+    else ScatterSeriesCanvas(points, GreenBar, "B(T)", "درجة الحرارة (°C)", "معامل B")
 }
 
 @Composable
@@ -485,7 +511,9 @@ private fun DualSeriesCanvas(
     first: List<Pair<Double, Double>>, second: List<Pair<Double, Double>>,
     firstColor: Color, secondColor: Color,
     forcedMinX: Double? = null, forcedMaxX: Double? = null,
-    forcedMinY: Double? = null, forcedMaxY: Double? = null
+    forcedMinY: Double? = null, forcedMaxY: Double? = null,
+    xLabel: String = "القيمة الأفقية (X)", yLabel: String = "القيمة الرأسية (Y)",
+    firstLabel: String = "السلسلة الأولى", secondLabel: String = "السلسلة الثانية"
 ) {
     val all = first + second
     if (all.isEmpty()) { EmptyChartMessage("لا توجد بيانات كافية للرسم"); return }
@@ -493,45 +521,65 @@ private fun DualSeriesCanvas(
     val maxX = forcedMaxX ?: max(all.maxOf { it.first }, minX + 1.0)
     val minY = forcedMinY ?: min(all.minOf { it.second }, 0.0)
     val maxY = forcedMaxY ?: max(all.maxOf { it.second }, minY + 1.0)
-    Canvas(Modifier.fillMaxSize().padding(12.dp)) {
-        val l = 8f; val t = 8f; val w = size.width - 16f; val h = size.height - 16f
-        for (i in 0..5) {
-            val y = t + h * i / 5f; drawLine(GridGray, Offset(l, y), Offset(l + w, y), 1f)
-            val x = l + w * i / 5f; drawLine(GridGray, Offset(x, t), Offset(x, t + h), 1f)
+    Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+        val l=48f; val r=size.width-12f; val t=12f; val b=size.height-34f
+        val w=r-l; val h=b-t
+        for(i in 0..5) {
+            val f=i/5f; val y=b-h*f; val x=l+w*f
+            drawLine(GridGray,Offset(l,y),Offset(r,y),1f)
+            drawLine(GridGray,Offset(x,t),Offset(x,b),1f)
+            chartLabel(tickText(minY+(maxY-minY)*i/5.0),l-7f,y+4f,9f,align=AndroidPaint.Align.RIGHT)
+            chartLabel(tickText(minX+(maxX-minX)*i/5.0),x,b+15f,9f)
         }
-        fun draw(points: List<Pair<Double, Double>>, color: Color) {
-            if (points.isEmpty()) return
-            val sorted = points.sortedBy { it.first }; val path = Path()
-            sorted.forEachIndexed { i, p ->
-                val x = l + ((p.first - minX) / (maxX - minX)).toFloat() * w
-                val y = t + (1f - ((p.second - minY) / (maxY - minY)).toFloat()) * h
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                drawCircle(color, 4.5f, Offset(x, y))
+        drawLine(Color.DarkGray,Offset(l,t),Offset(l,b),2f)
+        drawLine(Color.DarkGray,Offset(l,b),Offset(r,b),2f)
+        fun draw(points: List<Pair<Double,Double>>, color: Color) {
+            if(points.isEmpty()) return
+            val sorted=points.sortedBy{it.first}; val path=Path()
+            sorted.forEachIndexed { i,p ->
+                val x=l+((p.first-minX)/(maxX-minX)).toFloat()*w
+                val y=b-( (p.second-minY)/(maxY-minY)).toFloat()*h
+                if(i==0) path.moveTo(x,y) else path.lineTo(x,y)
+                drawCircle(color,4.5f,Offset(x,y))
             }
-            drawPath(path, color, style = Stroke(3f))
+            drawPath(path,color,style=Stroke(3f))
         }
-        draw(first, firstColor); draw(second, secondColor)
+        draw(first,firstColor); draw(second,secondColor)
+        chartLabel(xLabel,l+w/2f,size.height-4f,10f)
+        chartLabel(yLabel,8f,12f,9f,align=AndroidPaint.Align.LEFT)
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        LegendDot(firstColor, "السلسلة الأولى"); Spacer(Modifier.width(16.dp)); LegendDot(secondColor, "السلسلة الثانية")
+    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.Center) {
+        LegendDot(firstColor,firstLabel); Spacer(Modifier.width(16.dp)); LegendDot(secondColor,secondLabel)
     }
 }
 
 @Composable
-private fun ScatterSeriesCanvas(points: List<Pair<Double, Double>>, color: Color, label: String) {
+private fun ScatterSeriesCanvas(points: List<Pair<Double, Double>>, color: Color, label: String, xLabel: String = "المتغير الأفقي (X)", yLabel: String = "القيمة (Y)") {
     if (points.isEmpty()) { EmptyChartMessage("لا توجد بيانات"); return }
-    val minX = points.minOf { it.first }; val maxX = max(points.maxOf { it.first }, minX + 1e-6)
-    val minY = points.minOf { it.second }; val maxY = max(points.maxOf { it.second }, minY + 1e-6)
-    Canvas(Modifier.fillMaxSize().padding(12.dp)) {
-        val l = 8f; val t = 8f; val w = size.width - 16f; val h = size.height - 16f
-        for (i in 0..5) { val y = t + h * i / 5f; drawLine(GridGray, Offset(l, y), Offset(l+w, y), 1f); val x=l+w*i/5f; drawLine(GridGray, Offset(x,t), Offset(x,t+h),1f) }
-        points.forEach { p ->
-            val x = l + ((p.first-minX)/(maxX-minX)).toFloat()*w
-            val y = t + (1f-((p.second-minY)/(maxY-minY)).toFloat())*h
-            drawCircle(color, 6f, Offset(x,y)); drawCircle(Color.Black, 6f, Offset(x,y), style=Stroke(1.3f))
+    val rawMinX=points.minOf{it.first}; val rawMaxX=points.maxOf{it.first}
+    val rawMinY=points.minOf{it.second}; val rawMaxY=points.maxOf{it.second}
+    val minX=if(rawMaxX-rawMinX<1e-9) rawMinX-0.5 else rawMinX
+    val maxX=if(rawMaxX-rawMinX<1e-9) rawMaxX+0.5 else rawMaxX
+    val minY=if(rawMaxY-rawMinY<1e-9) rawMinY-0.5 else rawMinY
+    val maxY=if(rawMaxY-rawMinY<1e-9) rawMaxY+0.5 else rawMaxY
+    Canvas(Modifier.fillMaxSize().padding(8.dp)) {
+        val l=48f; val r=size.width-12f; val t=12f; val b=size.height-34f; val w=r-l; val h=b-t
+        for(i in 0..5) {
+            val f=i/5f; val x=l+w*f; val y=b-h*f
+            drawLine(GridGray,Offset(x,t),Offset(x,b),1f); drawLine(GridGray,Offset(l,y),Offset(r,y),1f)
+            chartLabel(tickText(minX+(maxX-minX)*i/5.0),x,b+15f,9f)
+            chartLabel(tickText(minY+(maxY-minY)*i/5.0),l-7f,y+4f,9f,align=AndroidPaint.Align.RIGHT)
         }
+        drawLine(Color.DarkGray,Offset(l,t),Offset(l,b),2f); drawLine(Color.DarkGray,Offset(l,b),Offset(r,b),2f)
+        points.forEachIndexed { index,p ->
+            val x=l+((p.first-minX)/(maxX-minX)).toFloat()*w
+            val y=b-((p.second-minY)/(maxY-minY)).toFloat()*h
+            val c=Offset(x,y); drawCircle(color,5.5f,c); drawCircle(Color.Black,5.5f,c,style=Stroke(1.2f))
+            if(points.size<=12) chartLabel("${index+1}",x,y-8f,8f,color=android.graphics.Color.DKGRAY)
+        }
+        chartLabel(xLabel,l+w/2f,size.height-4f,10f)
+        chartLabel(yLabel,8f,12f,9f,align=AndroidPaint.Align.LEFT)
     }
-    Text(label, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
 }
 
 @Composable
