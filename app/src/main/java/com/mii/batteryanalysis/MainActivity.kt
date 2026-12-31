@@ -43,7 +43,7 @@ private val GreenSoft = Color(0xFFE6F6EC)
 private val BgLight = Color(0xFFF4F7FB)
 
 private enum class AppScreen {
-    HOME, NEW_TEST, RESULT, SAVED, SAVED_DETAIL, ANALYSIS, SETTINGS
+    HOME, NEW_TEST, RESULT, SAVED, SAVED_DETAIL, ANALYSIS, SETTINGS, APP_INFO
 }
 
 class MainActivity : ComponentActivity() {
@@ -193,7 +193,12 @@ fun MiiBatteryApp() {
                     profiles.addAll(updatedProfiles)
                 }
             },
+            onOpenAppInfo = { currentScreen = AppScreen.APP_INFO },
             onBack = { currentScreen = AppScreen.HOME }
+        )
+
+        AppScreen.APP_INFO -> AppInfoScreen(
+            onBack = { currentScreen = AppScreen.SETTINGS }
         )
     }
 }
@@ -699,6 +704,7 @@ private fun SettingsScreen(
     thermalEnabled: Boolean,
     onToggleThermal: (Boolean) -> Unit,
     onSaveProfiles: (List<BatteryProfile>) -> Unit,
+    onOpenAppInfo: () -> Unit,
     onBack: () -> Unit
 ) {
     var showProfileDialog by remember { mutableStateOf(false) }
@@ -767,6 +773,22 @@ private fun SettingsScreen(
                         Text("طاقة التنشيط Ea = 22700 J/mol", fontSize = 12.sp, color = Color.Gray)
                     }
                     Switch(checked = thermalEnabled, onCheckedChange = onToggleThermal)
+                }
+            }
+
+            SectionCard(title = "حول التطبيق") {
+                Text(
+                    "معلومات عن تطبيق MII، ووصفه، وإصدار التطبيق، وبيانات الإعداد والتطوير.",
+                    fontSize = 13.sp,
+                    color = Color.Gray
+                )
+                OutlinedButton(
+                    onClick = onOpenAppInfo,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("معلومات التطبيق والإصدار")
                 }
             }
         }
