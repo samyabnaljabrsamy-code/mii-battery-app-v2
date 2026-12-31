@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,7 +41,7 @@ private val GreenSoft = Color(0xFFE6F6EC)
 private val BgLight = Color(0xFFF4F7FB)
 
 private enum class AppScreen {
-    HOME, NEW_TEST, RESULT, SAVED, ANALYSIS, SETTINGS
+    HOME, NEW_TEST, RESULT, SAVED, SAVED_DETAIL, ANALYSIS, SETTINGS
 }
 
 class MainActivity : ComponentActivity() {
@@ -66,6 +67,7 @@ fun MiiBatteryApp() {
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
     var thermalCorrectionEnabled by remember { mutableStateOf(true) }
 
+    val context = LocalContext.current
     val profiles = remember {
         mutableStateListOf(
             BatteryProfile(name = "LiFePO4", bRef25C = 0.50),
@@ -74,38 +76,48 @@ fun MiiBatteryApp() {
         )
     }
 
-    val tests = remember {
-        mutableStateListOf(
-            BatteryTest(
-                testName = "اختبار رقم #001",
-                dateText = "2026/12/17 09:15 PM",
-                batteryNumber = "001",
-                batteryName = "خلية رئيسية",
-                batteryType = "LiFePO4",
-                stageNumber = 1,
-                capacityAh = 100.0
-            ),
-            BatteryTest(
-                testName = "اختبار رقم #002",
-                dateText = "2026/12/16 08:40 PM",
-                batteryNumber = "002",
-                batteryName = "حزمة اختبار",
-                batteryType = "Li-ion",
-                stageNumber = 1,
-                capacityAh = 50.0
-            )
-        )
+    // Load the archive from persistent local storage instead of temporary Compose memory.
+    val tests = remember(context) {
+        mutableStateListOf<BatteryTest>().apply { addAll(TestStorage.load(context)) }
     }
 
     var activeTestIndex by remember { mutableStateOf(0) }
     var lastSavedReading by remember { mutableStateOf<BatteryReading?>(null) }
     var lastCalcOutput by remember { mutableStateOf<MiiCalculator.CalculationOutput?>(null) }
 
-    val activeTest = tests.getOrNull(activeTestIndex) ?: tests.first()
+    val activeTest = tests.getOrNull(activeTestIndex) ?: BatteryTest(
+        testName = "اختبار جديد",
+        dateText = SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale.getDefault()).format(Date()),
+        batteryNumber = "001",
+        batteryName = "بطارية جديدة",
+        batteryType = profiles.firstOrNull()?.name ?: "LiFePO4",
+        stageNumber = 1,
+        capacityAh = 100.0
+    )
+
+    val createNewTest: () -> Unit = {
+        val nextNum = (tests.size + 1).toString().padStart(3, '0')
+        val stamp = SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale.getDefault()).format(Date())
+        tests.add(
+            0,
+            BatteryTest(
+                testName = "اختبار رقم #$nextNum",
+                dateText = stamp,
+                batteryNumber = nextNum,
+                batteryName = "بطارية جديدة",
+                batteryType = profiles.firstOrNull()?.name ?: "LiFePO4",
+                stageNumber = 1,
+                capacityAh = 100.0
+            )
+        )
+        activeTestIndex = 0
+        TestStorage.save(context, tests.toList())
+        currentScreen = AppScreen.NEW_TEST
+    }
 
     when (currentScreen) {
         AppScreen.HOME -> HomeScreen(
-            onNewTest = { currentScreen = AppScreen.NEW_TEST },
+            onNewTest = createNewTest,
             onSaved = { currentScreen = AppScreen.SAVED },
             onAnalysis = { currentScreen = AppScreen.ANALYSIS },
             onSettings = { currentScreen = AppScreen.SETTINGS }
@@ -117,12 +129,19 @@ fun MiiBatteryApp() {
             thermalEnabled = thermalCorrectionEnabled,
             onBack = { currentScreen = AppScreen.HOME },
             onSavedResult = { reading, output, updatedCapacity ->
-                activeTest.readings.add(reading)
+                val updatedTest = activeTest.copy(
+                    capacityAh = updatedCapacity.takeIf { it > 0.0 } ?: activeTest.capacityAh,
+                    readings = (activeTest.readings + reading).toMutableList()
+                )
+                if (tests.indices.contains(activeTestIndex)) {
+                    tests[activeTestIndex] = updatedTest
+                } else {
+                    tests.add(0, updatedTest)
+                    activeTestIndex = 0
+                }
+                TestStorage.save(context, tests.toList())
                 lastSavedReading = reading
                 lastCalcOutput = output
-                if (updatedCapacity > 0.0 && tests.indices.contains(activeTestIndex)) {
-                    tests[activeTestIndex] = activeTest.copy(capacityAh = updatedCapacity)
-                }
                 currentScreen = AppScreen.RESULT
             }
         )
@@ -139,27 +158,23 @@ fun MiiBatteryApp() {
             onBack = { currentScreen = AppScreen.HOME },
             onOpenTest = { idx ->
                 activeTestIndex = idx
-                currentScreen = AppScreen.NEW_TEST
+                currentScreen = AppScreen.SAVED_DETAIL
             },
-            onCreateTest = {
-                val nextNum = (tests.size + 1).toString().padStart(3, '0')
-                val stamp = SimpleDateFormat("yyyy/MM/dd hh:mm a", Locale.getDefault()).format(Date())
-                tests.add(
-                    0,
-                    BatteryTest(
-                        testName = "اختبار رقم #$nextNum",
-                        dateText = stamp,
-                        batteryNumber = nextNum,
-                        batteryName = "بطارية جديدة",
-                        batteryType = profiles.firstOrNull()?.name ?: "LiFePO4",
-                        stageNumber = 1,
-                        capacityAh = 100.0
-                    )
-                )
-                activeTestIndex = 0
-                currentScreen = AppScreen.NEW_TEST
-            }
+            onCreateTest = createNewTest
         )
+
+        AppScreen.SAVED_DETAIL -> {
+            val selected = tests.getOrNull(activeTestIndex)
+            if (selected == null) {
+                currentScreen = AppScreen.SAVED
+            } else {
+                SavedTestDetailScreen(
+                    test = selected,
+                    onBack = { currentScreen = AppScreen.SAVED },
+                    onContinueTesting = { currentScreen = AppScreen.NEW_TEST }
+                )
+            }
+        }
 
         AppScreen.ANALYSIS -> AnalysisScreen(
             readings = tests.flatMap { it.readings },
@@ -539,8 +554,6 @@ private fun SavedTestsScreen(
     onOpenTest: (Int) -> Unit,
     onCreateTest: () -> Unit
 ) {
-    var selectedTestIndex by remember { mutableStateOf<Int?>(null) }
-
     Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
         TopBar(title = "الاختبارات المحفوظة", onBack = onBack)
         Button(
@@ -550,44 +563,34 @@ private fun SavedTestsScreen(
         ) {
             Text("+ إضافة اختبار جديد")
         }
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(tests.size) { index ->
-                val test = tests[index]
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { selectedTestIndex = index },
-                    colors = CardDefaults.cardColors(containerColor = Color.White)
-                ) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.BatteryStd, contentDescription = null, tint = NavyMid, modifier = Modifier.size(34.dp))
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(test.testName, fontWeight = FontWeight.Bold, color = NavyDark)
-                            Text("${test.dateText} • ${test.batteryType} • ${test.capacityAh.roundToInt()} Ah", fontSize = 12.sp, color = Color.Gray)
-                            Text("عدد القراءات: ${test.readings.size}", fontSize = 12.sp, color = GreenAccent)
+        if (tests.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("لا توجد اختبارات محفوظة حتى الآن. ابدأ اختباراً جديداً لحفظ قراءاتك هنا.", color = Color.Gray, textAlign = TextAlign.Center)
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(tests.size) { index ->
+                    val test = tests[index]
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenTest(index) },
+                        colors = CardDefaults.cardColors(containerColor = Color.White)
+                    ) {
+                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.BatteryStd, contentDescription = null, tint = NavyMid, modifier = Modifier.size(34.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(test.testName, fontWeight = FontWeight.Bold, color = NavyDark)
+                                Text("${test.dateText} • ${test.batteryType} • ${test.capacityAh.roundToInt()} Ah", fontSize = 12.sp, color = Color.Gray)
+                                Text("عدد القراءات: ${test.readings.size}", fontSize = 12.sp, color = GreenAccent)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = "فتح الاختبار")
                         }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null)
                     }
                 }
             }
-        }
-    }
-
-    selectedTestIndex?.let { idx ->
-        val test = tests.getOrNull(idx)
-        if (test != null) {
-            TestReadingsTableDialog(
-                test = test,
-                onDismiss = { selectedTestIndex = null },
-                onContinueTesting = {
-                    selectedTestIndex = null
-                    onOpenTest(idx)
-                }
-            )
         }
     }
 }
