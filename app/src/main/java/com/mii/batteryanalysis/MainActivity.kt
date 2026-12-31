@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -230,70 +232,95 @@ private fun HomeScreen(
     onAnalysis: () -> Unit,
     onSettings: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(NavyDark, NavyMid, NavyDark)))
-            .padding(18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(modifier = Modifier.height(16.dp))
-        Box(
-            modifier = Modifier
-                .size(84.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.White),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.BatteryChargingFull,
-                contentDescription = "MII",
-                tint = GreenAccent,
-                modifier = Modifier.size(52.dp)
-            )
+    val cards = listOf(
+        Triple("اختبار جديد", "إدخال قراءات البطارية", Icons.Default.AddCircle) to onNewTest,
+        Triple("الاختبارات المحفوظة", "عرض الاختبارات السابقة", Icons.Default.Folder) to onSaved,
+        Triple("تحليل النتائج", "الخطأ والتحسن والرسوم", Icons.Default.ShowChart) to onAnalysis,
+        Triple("الإعدادات", "أنواع البطاريات ومعاملات B", Icons.Default.Settings) to onSettings
+    )
+
+    Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF071F3D), Color(0xFF0B315B), Color(0xFF08264A))))) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(150.dp).align(Alignment.BottomCenter)) {
+            val w = size.width
+            val h = size.height
+            val upperWave = Path().apply {
+                moveTo(0f, h * 0.38f)
+                cubicTo(w * 0.22f, h * 0.05f, w * 0.38f, h * 0.75f, w * 0.62f, h * 0.42f)
+                cubicTo(w * 0.78f, h * 0.18f, w * 0.88f, h * 0.25f, w, h * 0.05f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(upperWave, Color(0xFF0879D8).copy(alpha = 0.78f))
+            val lowerWave = Path().apply {
+                moveTo(0f, h * 0.72f)
+                cubicTo(w * 0.25f, h * 0.32f, w * 0.48f, h * 0.95f, w * 0.72f, h * 0.62f)
+                cubicTo(w * 0.84f, h * 0.48f, w * 0.94f, h * 0.52f, w, h * 0.38f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(lowerWave, Color(0xFF1398F2).copy(alpha = 0.48f))
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text("MII", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
-        Text("BATTERY ANALYSIS", color = Color(0xFFB8D4F5), fontSize = 14.sp, letterSpacing = 2.sp)
-        Text("Rizq Yahya Fadl", color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
-        Spacer(modifier = Modifier.height(24.dp))
 
-        val cards = listOf(
-            Triple("اختبار جديد", "إدخال قراءات البطارية", Icons.Default.AddCircle) to onNewTest,
-            Triple("الاختبارات المحفوظة", "عرض الاختبارات السابقة", Icons.Default.Folder) to onSaved,
-            Triple("تحليل النتائج", "الخطأ والتحسن والرسوم", Icons.Default.ShowChart) to onAnalysis,
-            Triple("الإعدادات", "أنواع البطاريات ومعامل B", Icons.Default.Settings) to onSettings
-        )
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)).background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.BatteryChargingFull, contentDescription = "MII", tint = GreenAccent, modifier = Modifier.size(58.dp))
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text("MII", color = Color.White, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+            Text("BATTERY ANALYSIS", color = Color(0xFFD4E8FF), fontSize = 16.sp, letterSpacing = 2.2.sp, fontWeight = FontWeight.Medium)
+            Spacer(modifier = Modifier.height(12.dp))
+            Box(modifier = Modifier.fillMaxWidth(0.88f).height(1.dp).background(Color.White.copy(alpha = 0.75f)))
+            Spacer(modifier = Modifier.height(12.dp))
+            Text("Rizq Yahya Fadl", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(24.dp))
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            for (rowIndex in 0..1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    for (colIndex in 0..1) {
-                        val item = cards[rowIndex * 2 + colIndex]
-                        Card(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(130.dp)
-                                .clickable { item.second() },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                for (rowIndex in 0..1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        for (colIndex in 0..1) {
+                            val item = cards[rowIndex * 2 + colIndex]
+                            val iconTint = when (rowIndex * 2 + colIndex) {
+                                0 -> Color(0xFF0879E8)
+                                1 -> Color(0xFFF0A51A)
+                                2 -> Color(0xFF159B78)
+                                else -> Color(0xFF5940C8)
+                            }
+                            Card(
+                                modifier = Modifier.weight(1f).height(142.dp).clickable { item.second() },
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF9FBFF)),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                             ) {
-                                Icon(item.first.third, contentDescription = null, tint = NavyMid, modifier = Modifier.size(34.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(item.first.first, fontWeight = FontWeight.Bold, color = NavyDark, fontSize = 14.sp, textAlign = TextAlign.Center)
-                                Text(item.first.second, color = Color.Gray, fontSize = 11.sp, textAlign = TextAlign.Center)
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(item.first.third, contentDescription = null, tint = iconTint, modifier = Modifier.size(42.dp))
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(item.first.first, fontWeight = FontWeight.Bold, color = Color(0xFF102B4B), fontSize = 14.sp, textAlign = TextAlign.Center)
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(item.first.second, color = Color(0xFF526985), fontSize = 11.sp, textAlign = TextAlign.Center)
+                                }
                             }
                         }
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(42.dp))
+            Text("Smart Battery Analysis", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            Text("— for Better Decisions —", color = Color.White, fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
