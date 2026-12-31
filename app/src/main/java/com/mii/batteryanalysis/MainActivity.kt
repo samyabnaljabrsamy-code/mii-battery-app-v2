@@ -70,12 +70,11 @@ fun MiiBatteryApp() {
     var thermalCorrectionEnabled by remember { mutableStateOf(true) }
 
     val context = LocalContext.current
-    val profiles = remember {
-        mutableStateListOf(
-            BatteryProfile(name = "LiFePO4", bRef25C = 0.50),
-            BatteryProfile(name = "Li-ion", bRef25C = 0.35),
-            BatteryProfile(name = "Lead-Acid", bRef25C = 0.166)
-        )
+    // Load battery profiles from persistent local storage.
+    val profiles = remember(context) {
+        mutableStateListOf<BatteryProfile>().apply {
+            addAll(BatteryProfileStorage.load(context))
+        }
     }
 
     // Load the archive from persistent local storage instead of temporary Compose memory.
@@ -188,6 +187,12 @@ fun MiiBatteryApp() {
             profiles = profiles,
             thermalEnabled = thermalCorrectionEnabled,
             onToggleThermal = { thermalCorrectionEnabled = it },
+            onSaveProfiles = { updatedProfiles ->
+                if (BatteryProfileStorage.save(context, updatedProfiles)) {
+                    profiles.clear()
+                    profiles.addAll(updatedProfiles)
+                }
+            },
             onBack = { currentScreen = AppScreen.HOME }
         )
     }
@@ -693,21 +698,70 @@ private fun SettingsScreen(
     profiles: List<BatteryProfile>,
     thermalEnabled: Boolean,
     onToggleThermal: (Boolean) -> Unit,
+    onSaveProfiles: (List<BatteryProfile>) -> Unit,
     onBack: () -> Unit
 ) {
+    var showProfileDialog by remember { mutableStateOf(false) }
+    var editingProfileId by remember { mutableStateOf<String?>(null) }
+    var profileName by remember { mutableStateOf("") }
+    var coefficientText by remember { mutableStateOf("") }
+    var validationMessage by remember { mutableStateOf<String?>(null) }
+
     Column(modifier = Modifier.fillMaxSize().background(BgLight)) {
         TopBar(title = "الإعدادات", onBack = onBack)
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SectionCard(title = "إدارة أنواع البطاريات") {
-                profiles.forEach { p ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(p.name, fontWeight = FontWeight.Bold, color = NavyDark)
-                        Text("B = ${p.bRef25C} عند 25°C", color = NavyMid)
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SectionCard(title = "إدارة أنواع البطاريات ومعامل المعايرة") {
+                profiles.forEach { profile ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(profile.name, fontWeight = FontWeight.Bold, color = NavyDark)
+                            Text("B = ${profile.bRef25C} عند 25°C", color = NavyMid, fontSize = 13.sp)
+                        }
+                        IconButton(onClick = {
+                            editingProfileId = profile.id
+                            profileName = profile.name
+                            coefficientText = profile.bRef25C.toString()
+                            validationMessage = null
+                            showProfileDialog = true
+                        }) {
+                            Icon(Icons.Default.Edit, contentDescription = "تعديل البطارية", tint = NavyMid)
+                        }
                     }
+                    Divider(color = Color(0xFFE8EDF3))
                 }
+                Button(
+                    onClick = {
+                        editingProfileId = null
+                        profileName = ""
+                        coefficientText = ""
+                        validationMessage = null
+                        showProfileDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("إضافة بطارية جديدة")
+                }
+                Text(
+                    "يُستخدم معامل B عند 25°C في الحسابات الجديدة. القراءات المحفوظة تحتفظ بمعاملها وقت إجراء القياس.",
+                    fontSize = 12.sp,
+                    color = Color.Gray
+                )
             }
+
             SectionCard(title = "خيارات عامة") {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("تفعيل التصحيح الحراري", fontWeight = FontWeight.Bold)
                         Text("طاقة التنشيط Ea = 22700 J/mol", fontSize = 12.sp, color = Color.Gray)
@@ -716,6 +770,62 @@ private fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showProfileDialog) {
+        AlertDialog(
+            onDismissRequest = { showProfileDialog = false },
+            title = { Text(if (editingProfileId == null) "إضافة بطارية" else "تعديل البطارية") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = profileName,
+                        onValueChange = { profileName = it },
+                        label = { Text("اسم البطارية أو النوع") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = coefficientText,
+                        onValueChange = { coefficientText = it },
+                        label = { Text("معامل المعايرة B عند 25°C") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    validationMessage?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cleanName = profileName.trim()
+                    val coefficient = coefficientText.trim().replace(',', '.').toDoubleOrNull()
+                    when {
+                        cleanName.isBlank() -> validationMessage = "أدخل اسم البطارية."
+                        coefficient == null || !coefficient.isFinite() || coefficient < 0.0 ->
+                            validationMessage = "أدخل قيمة B صحيحة تساوي صفراً أو أكبر."
+                        profiles.any { it.name.equals(cleanName, ignoreCase = true) && it.id != editingProfileId } ->
+                            validationMessage = "يوجد نوع بطارية بهذا الاسم بالفعل."
+                        else -> {
+                            val updated = profiles.toMutableList()
+                            val index = updated.indexOfFirst { it.id == editingProfileId }
+                            val item = if (index >= 0) {
+                                updated[index].copy(name = cleanName, bRef25C = coefficient)
+                            } else {
+                                BatteryProfile(name = cleanName, bRef25C = coefficient)
+                            }
+                            if (index >= 0) updated[index] = item else updated.add(item)
+                            onSaveProfiles(updated)
+                            showProfileDialog = false
+                        }
+                    }
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showProfileDialog = false }) { Text("إلغاء") }
+            }
+        )
     }
 }
 
